@@ -4,8 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "pendo build create --manifest=.pendo-build/manifest.json --output=src/pendo-build.js",
     "dev": "vite",
+    "prebuild": "pendo build create --manifest=.pendo-build/manifest.json --output=src/pendo-build.js",
     "build": "tsc && vite build",
+    "postbuild": "pendo build register --manifest=.pendo-build/manifest.json --apiKey=da3ce330-20fe-4163-ab2d-33902a56505a --env=io --endpoint=https://data.pendo-dev.pendo-dev.com",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"
   },
@@ -17,6 +20,7 @@
     "uuid": "^13.0.0"
   },
   "devDependencies": {
+    "@pendo/web-sdk": "https://registry.npmjs.org/@pendo/web-sdk/-/web-sdk-2.355.1.tgz",
     "@types/react": "^18.2.15",
     "@types/react-dom": "^18.2.7",
     "@types/uuid": "^11.0.0",

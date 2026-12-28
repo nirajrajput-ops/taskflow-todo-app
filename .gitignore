@@ -23,3 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 .vercel
+
+# Pendo build tracking (generated per build, keep private)
+.pendo-build/
+src/pendo-build.js
