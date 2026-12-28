@@ -1,12 +1,25 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Bot, X, Send, Sparkles, Plus, ChevronLeft, MessageSquare, Trash2, PenLine } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
-import { ChatMessage, ChatThread, ConversationContext } from '../../agent/types';
+import { AgentIntent, ChatMessage, ChatThread, ConversationContext } from '../../agent/types';
 import { parseCommand, executeCommand, createEmptyContext } from '../../agent';
 import { useTasks } from '../../context/TaskContext';
 
 const STORAGE_KEY = 'todo_app_agent_threads';
 const CTX_STORAGE_KEY = 'todo_app_agent_contexts';
+const PENDO_AGENT_ID = 'I1cLzs6wLIH7BVig0PCnSZop_V4';
+
+// Intents that only reply with text and don't run a task or category action
+const NON_ACTION_INTENTS: AgentIntent[] = ['HELP', 'UNKNOWN'];
+
+const trackAgentEvent = (
+  eventType: 'prompt' | 'agent_response' | 'user_reaction',
+  metadata: Omit<PendoTrackAgentMetadata, 'agentId'>
+) => {
+  if (typeof pendo !== 'undefined' && typeof pendo.trackAgent === 'function') {
+    pendo.trackAgent(eventType, { agentId: PENDO_AGENT_ID, ...metadata });
+  }
+};
 
 const createWelcomeMessage = (): ChatMessage => ({
   id: 'welcome-' + uuidv4(),
@@ -73,7 +86,7 @@ export const AgentChat: React.FC = () => {
   const taskContext = useTasks();
 
   const activeThread = threads.find(t => t.id === activeThreadId) || threads[0];
-  const messages = activeThread?.messages || [];
+  const messages = useMemo(() => activeThread?.messages || [], [activeThread]);
 
   // Persist threads to localStorage
   useEffect(() => {
@@ -133,6 +146,13 @@ export const AgentChat: React.FC = () => {
       timestamp: new Date().toISOString(),
     };
 
+    trackAgentEvent('agent_response', {
+      conversationId: activeThreadId,
+      messageId: agentMsg.id,
+      content: response,
+      toolsUsed: NON_ACTION_INTENTS.includes(parsed.intent) ? [] : [parsed.intent],
+    });
+
     updateThread(activeThreadId, t => {
       const updated = {
         ...t,
@@ -166,6 +186,14 @@ export const AgentChat: React.FC = () => {
       updatedAt: new Date().toISOString(),
     }));
 
+    trackAgentEvent('prompt', {
+      conversationId: activeThreadId,
+      messageId: userMessage.id,
+      content: trimmed,
+      suggestedPrompt: false,
+      fileUploaded: false,
+    });
+
     setInput('');
     setIsTyping(true);
 
@@ -185,6 +213,14 @@ export const AgentChat: React.FC = () => {
       messages: [...t.messages, userMsg],
       updatedAt: new Date().toISOString(),
     }));
+
+    trackAgentEvent('prompt', {
+      conversationId: activeThreadId,
+      messageId: userMsg.id,
+      content: command,
+      suggestedPrompt: true,
+      fileUploaded: false,
+    });
 
     setIsTyping(true);
     setTimeout(() => processCommand(command), 300 + Math.random() * 400);
