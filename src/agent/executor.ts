@@ -1,5 +1,5 @@
 import { Task, Category } from '../types';
-import { ParsedCommand, ConversationContext } from './types';
+import { ParsedCommand, ConversationContext, CommandOutcome } from './types';
 import { isOverdue, isDueToday, formatDate, formatTime } from '../utils/dateUtils';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -170,14 +170,34 @@ export const executeCommand = (
   command: ParsedCommand,
   actions: TaskActions,
   ctx: ConversationContext
-): { response: string; newCtx: ConversationContext } => {
+): { response: string; newCtx: ConversationContext; outcome: CommandOutcome; usedContextReference: boolean } => {
   const { intent, entities, raw } = command;
   const { tasks, categories } = actions;
 
   // Start with a copy of context that we'll update
   const newCtx: ConversationContext = { ...ctx, lastIntent: intent };
 
-  const result = (response: string) => ({ response, newCtx });
+  // Set when a task or category name comes from the conversation context instead of the command text
+  let usedContextReference = false;
+
+  const result = (response: string, outcome: CommandOutcome = 'success') => ({
+    response,
+    newCtx,
+    outcome,
+    usedContextReference,
+  });
+
+  const resolveTask = (taskEntities: ParsedCommand['entities']): string | undefined => {
+    const title = resolveTaskTitle(taskEntities, raw, ctx, tasks);
+    if (title && !taskEntities.title) usedContextReference = true;
+    return title;
+  };
+
+  const resolveCategory = (): string | undefined => {
+    const name = resolveCategoryName(entities, raw, ctx);
+    if (name && !entities.categoryName) usedContextReference = true;
+    return name;
+  };
 
   switch (intent) {
     case 'HELP': {
@@ -213,10 +233,10 @@ Tip: Use quotes around names for accuracy!`);
 
     case 'CREATE_TASK': {
       if (!entities.title) {
-        return result('Please provide a task title. Example: Create task "Buy groceries" with high priority');
+        return result('Please provide a task title. Example: Create task "Buy groceries" with high priority', 'missing_details');
       }
 
-      const resolvedCat = resolveCategoryName(entities, raw, ctx);
+      const resolvedCat = resolveCategory();
       const categoryId = resolvedCat
         ? findCategoryByName(categories, resolvedCat)?.id || categories[0]?.id
         : categories[0]?.id;
@@ -247,14 +267,14 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'UPDATE_TASK': {
-      const title = resolveTaskTitle(entities, raw, ctx, tasks);
+      const title = resolveTask(entities);
       if (!title) {
-        return result('Please specify which task to update. Example: Update task "Buy groceries" set priority to high');
+        return result('Please specify which task to update. Example: Update task "Buy groceries" set priority to high', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, title);
       if (!task) {
-        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`);
+        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`, 'task_not_found');
       }
 
       const updated = { ...task };
@@ -272,14 +292,14 @@ Tip: Use quotes around names for accuracy!`);
         updated.priority = entities.priority;
         changes.push(`Priority → ${entities.priority}`);
       }
-      const resolvedCat = resolveCategoryName(entities, raw, ctx);
+      const resolvedCat = resolveCategory();
       if (resolvedCat) {
         const cat = findCategoryByName(categories, resolvedCat);
         if (cat) {
           updated.categoryId = cat.id;
           changes.push(`Category → ${cat.name}`);
         } else {
-          return result(`Category "${resolvedCat}" not found. Use "show categories" to see available categories.`);
+          return result(`Category "${resolvedCat}" not found. Use "show categories" to see available categories.`, 'category_not_found');
         }
       }
       if (entities.dueDate) {
@@ -296,7 +316,7 @@ Tip: Use quotes around names for accuracy!`);
       }
 
       if (changes.length === 0) {
-        return result(`No changes specified for task "${task.title}". You can set: title, description, priority, category, due date, due time, reminder.`);
+        return result(`No changes specified for task "${task.title}". You can set: title, description, priority, category, due date, due time, reminder.`, 'no_changes');
       }
 
       actions.updateTask(updated);
@@ -305,14 +325,14 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'DELETE_TASK': {
-      const title = resolveTaskTitle(entities, raw, ctx, tasks);
+      const title = resolveTask(entities);
       if (!title) {
-        return result('Please specify which task to delete. Example: Delete task "Buy groceries"');
+        return result('Please specify which task to delete. Example: Delete task "Buy groceries"', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, title);
       if (!task) {
-        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`);
+        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`, 'task_not_found');
       }
 
       actions.deleteTask(task.id);
@@ -323,18 +343,18 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'COMPLETE_TASK': {
-      const title = resolveTaskTitle(entities, raw, ctx, tasks);
+      const title = resolveTask(entities);
       if (!title) {
-        return result('Please specify which task to complete. Example: Complete task "Buy groceries"');
+        return result('Please specify which task to complete. Example: Complete task "Buy groceries"', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, title);
       if (!task) {
-        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`);
+        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`, 'task_not_found');
       }
 
       if (task.status === 'completed') {
-        return result(`Task "${task.title}" is already completed.`);
+        return result(`Task "${task.title}" is already completed.`, 'already_in_state');
       }
 
       actions.toggleTaskStatus(task.id);
@@ -343,18 +363,18 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'UNCOMPLETE_TASK': {
-      const title = resolveTaskTitle(entities, raw, ctx, tasks);
+      const title = resolveTask(entities);
       if (!title) {
-        return result('Please specify which task to reopen. Example: Mark task "Buy groceries" as pending');
+        return result('Please specify which task to reopen. Example: Mark task "Buy groceries" as pending', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, title);
       if (!task) {
-        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`);
+        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`, 'task_not_found');
       }
 
       if (task.status === 'pending') {
-        return result(`Task "${task.title}" is already pending.`);
+        return result(`Task "${task.title}" is already pending.`, 'already_in_state');
       }
 
       actions.toggleTaskStatus(task.id);
@@ -363,14 +383,14 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'SHOW_TASK': {
-      const title = resolveTaskTitle(entities, raw, ctx, tasks);
+      const title = resolveTask(entities);
       if (!title) {
-        return result('Please specify which task to show. Example: Show task "Buy groceries"');
+        return result('Please specify which task to show. Example: Show task "Buy groceries"', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, title);
       if (!task) {
-        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`);
+        return result(`Task "${title}" not found. Use "show tasks" to see available tasks.`, 'task_not_found');
       }
 
       newCtx.lastMentionedTaskTitle = task.title;
@@ -408,7 +428,7 @@ Tip: Use quotes around names for accuracy!`);
       }
 
       // Category filter
-      const resolvedCat = resolveCategoryName(entities, raw, ctx);
+      const resolvedCat = resolveCategory();
       if (resolvedCat) {
         const cat = findCategoryByName(categories, resolvedCat);
         if (cat) {
@@ -427,7 +447,7 @@ Tip: Use quotes around names for accuracy!`);
 
       if (filtered.length === 0) {
         newCtx.lastListedTasks = [];
-        return result('No tasks found matching your criteria.');
+        return result('No tasks found matching your criteria.', 'no_results');
       }
 
       const displayed = filtered.slice(0, 15);
@@ -452,21 +472,21 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'TOGGLE_SUBTASK': {
-      const taskTitle = entities.taskTitle || entities.title || resolveTaskTitle({ title: undefined }, raw, ctx, tasks);
+      const taskTitle = entities.taskTitle || entities.title || resolveTask({ title: undefined });
       if (!taskTitle || !entities.subtaskTitle) {
-        return result('Please specify both the task and subtask. Example: Complete subtask "Buy milk" in task "Buy groceries"');
+        return result('Please specify both the task and subtask. Example: Complete subtask "Buy milk" in task "Buy groceries"', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, taskTitle);
       if (!task) {
-        return result(`Task "${taskTitle}" not found.`);
+        return result(`Task "${taskTitle}" not found.`, 'task_not_found');
       }
 
       const subtask = task.subtasks.find(s =>
         s.title.toLowerCase().includes(entities.subtaskTitle!.toLowerCase())
       );
       if (!subtask) {
-        return result(`Subtask "${entities.subtaskTitle}" not found in task "${task.title}".`);
+        return result(`Subtask "${entities.subtaskTitle}" not found in task "${task.title}".`, 'subtask_not_found');
       }
 
       actions.toggleSubtask(task.id, subtask.id);
@@ -476,14 +496,14 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'ADD_SUBTASK': {
-      const taskTitle = entities.taskTitle || entities.title || resolveTaskTitle({ title: undefined }, raw, ctx, tasks);
+      const taskTitle = entities.taskTitle || entities.title || resolveTask({ title: undefined });
       if (!taskTitle || !entities.subtaskTitle) {
-        return result('Please specify both the task and subtask title. Example: Add subtask "Buy milk" to task "Buy groceries"');
+        return result('Please specify both the task and subtask title. Example: Add subtask "Buy milk" to task "Buy groceries"', 'missing_details');
       }
 
       const task = findTaskByTitle(tasks, taskTitle);
       if (!task) {
-        return result(`Task "${taskTitle}" not found.`);
+        return result(`Task "${taskTitle}" not found.`, 'task_not_found');
       }
 
       const newSubtask = { id: uuidv4(), title: entities.subtaskTitle, completed: false };
@@ -495,12 +515,12 @@ Tip: Use quotes around names for accuracy!`);
 
     case 'CREATE_CATEGORY': {
       if (!entities.categoryName) {
-        return result('Please provide a category name. Example: Create category "Finance" with blue color');
+        return result('Please provide a category name. Example: Create category "Finance" with blue color', 'missing_details');
       }
 
       const existing = findCategoryByName(categories, entities.categoryName);
       if (existing && existing.name.toLowerCase() === entities.categoryName.toLowerCase()) {
-        return result(`Category "${entities.categoryName}" already exists.`);
+        return result(`Category "${entities.categoryName}" already exists.`, 'already_exists');
       }
 
       actions.addCategory(entities.categoryName, entities.categoryColor || '#3B82F6');
@@ -509,18 +529,18 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'UPDATE_CATEGORY': {
-      const catName = resolveCategoryName(entities, raw, ctx);
+      const catName = resolveCategory();
       if (!catName) {
-        return result('Please specify which category to update. Example: Rename category "Finance" to "Budget"');
+        return result('Please specify which category to update. Example: Rename category "Finance" to "Budget"', 'missing_details');
       }
 
       const cat = findCategoryByName(categories, catName);
       if (!cat) {
-        return result(`Category "${catName}" not found.`);
+        return result(`Category "${catName}" not found.`, 'category_not_found');
       }
 
       if (cat.isDefault) {
-        return result(`Cannot modify default category "${cat.name}".`);
+        return result(`Cannot modify default category "${cat.name}".`, 'not_allowed');
       }
 
       const updated = { ...cat };
@@ -536,7 +556,7 @@ Tip: Use quotes around names for accuracy!`);
       }
 
       if (changes.length === 0) {
-        return result('No changes specified. You can set: name, color.');
+        return result('No changes specified. You can set: name, color.', 'no_changes');
       }
 
       actions.updateCategory(updated);
@@ -545,18 +565,18 @@ Tip: Use quotes around names for accuracy!`);
     }
 
     case 'DELETE_CATEGORY': {
-      const catName = resolveCategoryName(entities, raw, ctx);
+      const catName = resolveCategory();
       if (!catName) {
-        return result('Please specify which category to delete. Example: Delete category "Finance" reassign to Work');
+        return result('Please specify which category to delete. Example: Delete category "Finance" reassign to Work', 'missing_details');
       }
 
       const cat = findCategoryByName(categories, catName);
       if (!cat) {
-        return result(`Category "${catName}" not found.`);
+        return result(`Category "${catName}" not found.`, 'category_not_found');
       }
 
       if (cat.isDefault) {
-        return result(`Cannot delete default category "${cat.name}".`);
+        return result(`Cannot delete default category "${cat.name}".`, 'not_allowed');
       }
 
       const tasksInCategory = tasks.filter(t => t.categoryId === cat.id);
@@ -565,14 +585,14 @@ Tip: Use quotes around names for accuracy!`);
       if (entities.reassignTo) {
         reassignCat = findCategoryByName(categories, entities.reassignTo);
         if (!reassignCat) {
-          return result(`Reassignment category "${entities.reassignTo}" not found.`);
+          return result(`Reassignment category "${entities.reassignTo}" not found.`, 'category_not_found');
         }
       } else {
         reassignCat = categories.find(c => c.id !== cat.id);
       }
 
       if (!reassignCat) {
-        return result('No category available for reassignment.');
+        return result('No category available for reassignment.', 'category_not_found');
       }
 
       actions.deleteCategory(cat.id, reassignCat.id);
@@ -586,7 +606,7 @@ Tip: Use quotes around names for accuracy!`);
 
     case 'LIST_CATEGORIES': {
       if (categories.length === 0) {
-        return result('No categories found.');
+        return result('No categories found.', 'no_results');
       }
 
       const lines = categories.map(c => {
@@ -623,12 +643,12 @@ Completion rate: ${total > 0 ? Math.round((completed / total) * 100) : 0}%`);
       // If we have context and the message looks like it could be a follow-up action
       // on the last mentioned task, try to help
       if (ctx.lastMentionedTaskTitle) {
-        return result(`I didn't understand that command. You were last working with task "${ctx.lastMentionedTaskTitle}". You can say things like:\n• "Delete it"\n• "Complete it"\n• "Show it"\n• "Set priority to high"\n\nOr type "help" for all commands.`);
+        return result(`I didn't understand that command. You were last working with task "${ctx.lastMentionedTaskTitle}". You can say things like:\n• "Delete it"\n• "Complete it"\n• "Show it"\n• "Set priority to high"\n\nOr type "help" for all commands.`, 'unknown_intent');
       }
       if (ctx.lastListedTasks.length > 0) {
-        return result(`I didn't understand that command. You recently listed tasks — use "#1", "#2" etc. to refer to them, or type "help" for all commands.`);
+        return result(`I didn't understand that command. You recently listed tasks — use "#1", "#2" etc. to refer to them, or type "help" for all commands.`, 'unknown_intent');
       }
-      return result(`I didn't understand that command. Type "help" to see what I can do, or try something like:\n• "Create task 'Buy groceries' with high priority"\n• "Show all tasks"\n• "Complete task 'Buy groceries'"`);
+      return result(`I didn't understand that command. Type "help" to see what I can do, or try something like:\n• "Create task 'Buy groceries' with high priority"\n• "Show all tasks"\n• "Complete task 'Buy groceries'"`, 'unknown_intent');
     }
   }
 };

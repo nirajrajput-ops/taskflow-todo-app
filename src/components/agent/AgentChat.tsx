@@ -118,10 +118,27 @@ export const AgentChat: React.FC = () => {
     setThreads(prev => prev.map(t => t.id === threadId ? updater(t) : t));
   }, []);
 
-  const processCommand = useCallback((text: string) => {
+  const processCommand = useCallback((text: string, isQuickAction: boolean) => {
     const parsed = parseCommand(text);
     const currentCtx = getThreadContext(activeThreadId);
-    const { response, newCtx } = executeCommand(parsed, taskContext, currentCtx);
+    const { response, newCtx, outcome, usedContextReference } = executeCommand(parsed, taskContext, currentCtx);
+
+    // Track which intent the AI Task Assistant recognized and whether the command succeeded
+    if (typeof pendo !== 'undefined') {
+      const currentThread = threads.find(t => t.id === activeThreadId);
+      // The user message for this command isn't in this render's threads yet, so add 1
+      const userMessageCount = (currentThread?.messages.filter(m => m.role === 'user').length ?? 0) + 1;
+      pendo.track('ai_assistant_command_processed', {
+        intent: parsed.intent,
+        outcome,
+        isQuickAction,
+        commandLength: text.length,
+        usedContextReference,
+        priority: parsed.entities.priority ?? 'none',
+        categoryName: (parsed.entities.categoryName ?? '').substring(0, 50),
+        threadMessageCount: userMessageCount,
+      });
+    }
 
     // Update the conversation context for this thread
     setThreadContext(activeThreadId, newCtx);
@@ -147,7 +164,7 @@ export const AgentChat: React.FC = () => {
     });
 
     setIsTyping(false);
-  }, [activeThreadId, taskContext, updateThread, getThreadContext, setThreadContext]);
+  }, [activeThreadId, threads, taskContext, updateThread, getThreadContext, setThreadContext]);
 
   const handleSend = () => {
     const trimmed = input.trim();
@@ -169,7 +186,7 @@ export const AgentChat: React.FC = () => {
     setInput('');
     setIsTyping(true);
 
-    setTimeout(() => processCommand(trimmed), 300 + Math.random() * 400);
+    setTimeout(() => processCommand(trimmed, false), 300 + Math.random() * 400);
   };
 
   const handleQuickAction = (command: string) => {
@@ -187,7 +204,7 @@ export const AgentChat: React.FC = () => {
     }));
 
     setIsTyping(true);
-    setTimeout(() => processCommand(command), 300 + Math.random() * 400);
+    setTimeout(() => processCommand(command, true), 300 + Math.random() * 400);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
