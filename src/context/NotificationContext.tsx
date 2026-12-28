@@ -18,6 +18,9 @@ interface NotificationContextValue {
 
 const NotificationContext = createContext<NotificationContextValue | undefined>(undefined);
 
+// Task IDs already reported as overdue in this browser session, so the reminder check doesn't report them again
+const trackedOverdueTaskIds = new Set<string>();
+
 export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [permissionStatus, setPermissionStatus] = useState<NotificationPermission | 'default'>('default');
@@ -137,6 +140,17 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
                 `Task "${task.title}" is overdue!`,
                 'overdue'
               );
+
+              if (!trackedOverdueTaskIds.has(task.id) && typeof pendo !== 'undefined') {
+                trackedOverdueTaskIds.add(task.id);
+                pendo.track('task_overdue_notification_created', {
+                  taskId: task.id,
+                  priority: task.priority,
+                  categoryId: task.categoryId,
+                  reminder: task.reminder,
+                  browserNotificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
+                });
+              }
             }
           }
         }

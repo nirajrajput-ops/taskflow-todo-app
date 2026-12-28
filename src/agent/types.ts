@@ -31,6 +31,20 @@ export type AgentIntent =
   | 'HELP'
   | 'UNKNOWN';
 
+// Result of executing a parsed command, used for analytics
+export type CommandOutcome =
+  | 'success'
+  | 'missing_details'
+  | 'task_not_found'
+  | 'subtask_not_found'
+  | 'category_not_found'
+  | 'no_changes'
+  | 'already_in_state'
+  | 'already_exists'
+  | 'not_allowed'
+  | 'no_results'
+  | 'unknown_intent';
+
 export interface ParsedCommand {
   intent: AgentIntent;
   entities: {
